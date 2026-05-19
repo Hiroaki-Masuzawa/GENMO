@@ -31,7 +31,7 @@ sys.path.insert(0, str(_REPO_ROOT))
 # ---- 1a. Person Detection + Tracking (YOLOv8) ----------------------------
 
 
-def detect_and_track(video_path: str, preprocess_dir: str) -> torch.Tensor:
+def detect_and_track(video_path: str, preprocess_dir: str, device: str = "cpu") -> torch.Tensor:
     """Run YOLOv8 person detection, select top-1 track, smooth bboxes.
 
     Returns:
@@ -41,7 +41,7 @@ def detect_and_track(video_path: str, preprocess_dir: str) -> torch.Tensor:
     if os.path.exists(cache_path):
         print(f"[Stage 1a] Loading cached bounding boxes from {cache_path}")
         return torch.load(cache_path, map_location="cpu")
-
+    
     print("[Stage 1a] Running YOLOv8 person detection ...")
     from ultralytics import YOLO
 
@@ -271,6 +271,7 @@ def get_image_features(
     bbx_xys: torch.Tensor,
     hmr2_ckpt: str,
     preprocess_dir: str,
+    device: str = "cuda",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Extract HMR2 ViT features, with caching.
 
@@ -303,7 +304,7 @@ def get_image_features(
     print(f"[Stage 1c] Extracting HMR2 features (ckpt: {hmr2_ckpt}) ...")
     from gem.utils.hmr2_extractor import HMR2FeatureExtractor
 
-    extractor = HMR2FeatureExtractor(hmr2_ckpt, device="cuda")
+    extractor = HMR2FeatureExtractor(hmr2_ckpt, device=device)
     f_imgseq = extractor.extract_video_features(video_path, bbx_xys, batch_size=16)
 
     os.makedirs(preprocess_dir, exist_ok=True)
@@ -343,7 +344,7 @@ def get_camera_static(L: int, width: int, height: int):
 # ===========================================================================
 
 
-def load_model(ckpt_path: str, load_text_encoder: bool = False):
+def load_model(ckpt_path: str, load_text_encoder: bool = False, device: str = "cuda") -> nn.Module:
     """Load the GEM model with Hydra config composition.
 
     Args:
@@ -384,11 +385,11 @@ def load_model(ckpt_path: str, load_text_encoder: bool = False):
     load_pretrained_model(model, ckpt_path)
     print(f"[Stage 3] Loaded checkpoint: {ckpt_path}")
 
-    model.cuda().eval()
+    model.to(device).eval()
     return model
 
 
-def run_inference(model, data: dict, static_cam: bool) -> dict:
+def run_inference(model, data: dict, static_cam: bool, device: str = "cuda") -> dict:
     """Run GEM.predict() and return results."""
     print("[Stage 3] Running model inference ...")
     with torch.no_grad():
@@ -575,7 +576,7 @@ def render_global_frames(
     return np.stack(global_frames)
 
 
-def normalize_global_verts(body_model, bp_global):
+def normalize_global_verts(body_model, bp_global, device: str = "cuda") -> torch.Tensor:
     """Run SMPL forward pass on global params and normalize to ground-centered coords.
 
     Args:
@@ -589,10 +590,10 @@ def normalize_global_verts(body_model, bp_global):
 
     with torch.no_grad():
         smpl_out_global = body_model(
-            body_pose=bp_global["body_pose"].cuda(),
-            global_orient=bp_global["global_orient"].cuda(),
-            transl=bp_global["transl"].cuda(),
-            betas=bp_global.get("betas", torch.zeros(bp_global["body_pose"].shape[0], 10)).cuda(),
+            body_pose=bp_global["body_pose"].to(device),
+            global_orient=bp_global["global_orient"].to(device),
+            transl=bp_global["transl"].to(device),
+            betas=bp_global.get("betas", torch.zeros(bp_global["body_pose"].shape[0], 10)).to(device),
         )
     verts_global = smpl_out_global.vertices.cpu()  # (L, V, 3)
     joints_global = smpl_out_global.joints.cpu()  # (L, J, 3)

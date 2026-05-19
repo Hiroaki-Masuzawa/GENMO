@@ -141,7 +141,7 @@ def preprocess_video_segment(
     else:
         print("[Stage 1b] Extracting COCO-17 keypoints ...")
         frames = read_video_np(video_path)
-        extractor = CocoPoseExtractor(device="cuda")
+        extractor = CocoPoseExtractor(device=args.device)
         kp2d = extractor.extract(frames, bbx_xys, batch_size=32)
         torch.save(kp2d, vitpose_cache)
         print(f"[Stage 1b] Keypoints saved to {vitpose_cache}")
@@ -335,6 +335,7 @@ def render_results_mixed(
     no_render: bool = False,
     ref_width: int = 1280,
     ref_height: int = 720,
+    device: str = "cuda",
 ):
     """Segment-aware rendering for mixed video + text inputs."""
     os.makedirs(output_dir, exist_ok=True)
@@ -367,7 +368,7 @@ def render_results_mixed(
         return
 
     body_model = make_smplx("supermotion")
-    body_model.cuda().eval()
+    body_model.to(device).eval()
     smpl_faces = torch.from_numpy(body_model.faces.astype(np.int32)).long()
 
     bp_incam = pred["body_params_incam"]
@@ -375,10 +376,10 @@ def render_results_mixed(
 
     with torch.no_grad():
         smpl_out = body_model(
-            body_pose=bp_incam["body_pose"].cuda(),
-            global_orient=bp_incam["global_orient"].cuda(),
-            transl=bp_incam["transl"].cuda(),
-            betas=bp_incam.get("betas", torch.zeros(bp_incam["body_pose"].shape[0], 10)).cuda(),
+            body_pose=bp_incam["body_pose"].to(device),
+            global_orient=bp_incam["global_orient"].to(device),
+            transl=bp_incam["transl"].to(device),
+            betas=bp_incam.get("betas", torch.zeros(bp_incam["body_pose"].shape[0], 10)).to(device),
         )
     verts_incam = smpl_out.vertices.cpu()
 
@@ -430,7 +431,7 @@ def render_results_mixed(
         print("[Stage 4] No global body params; skipping global render.")
         return
 
-    verts_global = normalize_global_verts(body_model, bp_global)
+    verts_global = normalize_global_verts(body_model, bp_global, device=device)  # (L, V, 3)
     W, H = ref_width, ref_height
     global_frames = render_global_frames(verts_global, smpl_faces, W, H)
 
@@ -495,6 +496,12 @@ def main():
         "--no_render",
         action="store_true",
         help="Skip video rendering, only save SMPL parameters",
+    )
+    parser.add_argument(
+        "--device",
+        default="cuda",
+        choices=["cuda", "cpu"],
+        help="Device to run the model on (default: cuda)",
     )
     args = parser.parse_args()
 

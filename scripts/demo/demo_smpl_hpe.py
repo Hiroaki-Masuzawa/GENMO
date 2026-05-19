@@ -93,6 +93,7 @@ def render_results(
     no_render: bool = False,
     kp2d: torch.Tensor | None = None,
     bbx_xys: torch.Tensor | None = None,
+    device: str = "cuda",
 ):
     """Render in-camera overlay, global view, and side-by-side video."""
     os.makedirs(output_dir, exist_ok=True)
@@ -134,7 +135,7 @@ def render_results(
 
     # Create full SMPL body model for rendering (full vertices)
     body_model = make_smplx("supermotion")
-    body_model.cuda().eval()
+    body_model.to(device).eval()
     smpl_faces = torch.from_numpy(body_model.faces.astype(np.int32)).long()
 
     # ---- In-camera rendering ----
@@ -144,10 +145,10 @@ def render_results(
 
     with torch.no_grad():
         smpl_out = body_model(
-            body_pose=bp_incam["body_pose"].cuda(),
-            global_orient=bp_incam["global_orient"].cuda(),
-            transl=bp_incam["transl"].cuda(),
-            betas=bp_incam.get("betas", torch.zeros(bp_incam["body_pose"].shape[0], 10)).cuda(),
+            body_pose=bp_incam["body_pose"].to(device),
+            global_orient=bp_incam["global_orient"].to(device),
+            transl=bp_incam["transl"].to(device),
+            betas=bp_incam.get("betas", torch.zeros(bp_incam["body_pose"].shape[0], 10)).to(device),
         )
     verts_incam = smpl_out.vertices.cpu()  # (L, V, 3)
 
@@ -165,7 +166,7 @@ def render_results(
         print("[Stage 4] No global body params available; skipping global render.")
         return
 
-    verts_global = normalize_global_verts(body_model, bp_global)
+    verts_global = normalize_global_verts(body_model, bp_global, device=device)  # (L, V, 3)
     global_frames = render_global_frames(verts_global, smpl_faces, W, H)
 
     global_path = os.path.join(output_dir, "2_global.mp4")
@@ -218,6 +219,12 @@ def main():
         action="store_true",
         help="Skip video rendering, only save SMPL parameters",
     )
+    parser.add_argument(
+        "--device",
+        default="cuda",
+        choices=["cuda", "cpu"],
+        help="Device to run the model on (default: cuda)",
+    )
     args = parser.parse_args()
 
     video_path = args.video
@@ -259,7 +266,7 @@ def main():
     else:
         print("[Stage 1b] Extracting COCO-17 keypoints ...")
         frames = read_video_np(video_path)
-        extractor = CocoPoseExtractor(device="cuda")
+        extractor = CocoPoseExtractor(device=args.device)
         kp2d = extractor.extract(frames, bbx_xys, batch_size=32)
         torch.save(kp2d, vitpose_cache)
         print(f"[Stage 1b] Keypoints saved to {vitpose_cache}")
@@ -267,7 +274,7 @@ def main():
 
     # 1c. Image features (HMR2 ViT)
     print("[Stage 1c] Image features: HMR2 ViT")
-    f_imgseq, has_img_mask = get_image_features(video_path, bbx_xys, args.hmr2_ckpt, preprocess_dir)
+    f_imgseq, has_img_mask = get_image_features(video_path, bbx_xys, args.hmr2_ckpt, preprocess_dir, args.device)
 
     # 1d. Camera
     print(f"[Stage 1d] Camera: {'static' if args.static_cam else 'static (default)'}")
